@@ -1,80 +1,65 @@
-name: Silence Pro antigo Android offline
+name: Silence Pro antigo - site original
 on:
   push:
     branches: [android-apk]
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
       - uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018
-      - name: Recuperar motor FFmpeg já compilado
-        id: reuse
-        continue-on-error: true
-        uses: actions/download-artifact@v4
-        with:
-          name: SilencePro-Android
-          run-id: 51146559608
-          github-token: ${{ github.token }}
-          path: previous-apk
-      - name: Extrair motor FFmpeg validado
-        if: steps.reuse.outcome == 'success'
-        run: |
-          set -euo pipefail
-          mkdir -p android-build/lib/arm64-v8a android-build/res/drawable android-build/classes
-          unzip -p previous-apk/SilencePro.apk lib/arm64-v8a/libffmpeg.so > android-build/lib/arm64-v8a/libffmpeg.so
-          test -s android-build/lib/arm64-v8a/libffmpeg.so
-      - name: Preparar Android SDK e motor FFmpeg
-        if: steps.reuse.outcome != 'success'
+          packages: platform-tools platforms;android-35 build-tools;35.0.0
+      - name: Baixar a interface original publicada e dependencias
         shell: bash
         run: |
           set -euo pipefail
-          SDK="$ANDROID_HOME"
-          NDK="$SDK/ndk/27.2.12479018"
-          test -d "$NDK"
-          TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export CC="$TC/aarch64-linux-android23-clang" CXX="$TC/aarch64-linux-android23-clang++" AR="$TC/llvm-ar" RANLIB="$TC/llvm-ranlib" STRIP="$TC/llvm-strip" NM="$TC/llvm-nm"
-          export CFLAGS='-fPIC -O2' LDFLAGS='-Wl,-z,max-page-size=16384'
-          PREFIX="$GITHUB_WORKSPACE/android-deps"
-          mkdir -p "$PREFIX" android-build/lib/arm64-v8a android-build/res/drawable android-build/classes
-          git clone --depth 1 --branch stable https://code.videolan.org/videolan/x264.git /tmp/x264
-          cd /tmp/x264
-          ./configure --host=aarch64-linux-android --prefix="$PREFIX" --enable-static --enable-pic --disable-cli --disable-opencl --disable-asm
-          make -j$(nproc) && make install
-          cd /tmp
-          curl -fL --retry 3 https://ftp.osuosl.org/pub/blfs/conglomeration/lame/lame-3.100.tar.gz -o lame.tar.gz || curl -fL --retry 3 https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz -o lame.tar.gz
-          tar -xf lame.tar.gz
-          cd lame-3.100
-          ./configure --host=aarch64-linux --prefix="$PREFIX" --enable-static --disable-shared --disable-frontend
-          make -j$(nproc) && make install
-          cd /tmp
-          curl -fL --retry 3 https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz -o ffmpeg.tar.xz
-          tar -xf ffmpeg.tar.xz
-          cd ffmpeg-7.1.1
-          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
-          ./configure --target-os=android --arch=aarch64 --enable-cross-compile --cc="$CC" --cxx="$CXX" --ar="$AR" --ranlib="$RANLIB" --nm="$NM" --strip="$STRIP" --enable-pic --enable-static --disable-shared --disable-doc --disable-debug --disable-network --disable-ffplay --disable-ffprobe --disable-autodetect --enable-gpl --enable-libx264 --enable-libmp3lame --extra-cflags="-I$PREFIX/include -fPIE" --extra-ldflags="-L$PREFIX/lib -pie -Wl,-z,max-page-size=16384" --pkg-config-flags=--static
-          make -j$(nproc) ffmpeg
-          cp ffmpeg "$GITHUB_WORKSPACE/android-build/lib/arm64-v8a/libffmpeg.so"
-          "$STRIP" "$GITHUB_WORKSPACE/android-build/lib/arm64-v8a/libffmpeg.so"
-          cd "$GITHUB_WORKSPACE"
-          ls -lh android-build/lib/arm64-v8a/libffmpeg.so
-      - name: Criar aplicativo Android
+          mkdir -p android-build/assets android-build/res/drawable android-build/classes
+          cd android-build/assets
+          curl -fsSL --retry 3 'https://silencepro.pages.dev/' -o index.html
+          curl -fsSL --retry 3 'https://cdn.tailwindcss.com' -o tailwind.js
+          curl -fsSL --retry 3 'https://unpkg.com/lucide@latest' -o lucide.js
+          curl -fsSL --retry 3 'https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js' -o lame.min.js
+          python3 - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          p=Path('index.html')
+          html=p.read_text()
+          assert 'Motor MP3 + Zero-Crossing Otimizado' in html, 'O site publicado nao corresponde a versao antiga'
+          assert 'URL.createObjectURL' in html and 'downloadBtn.download' in html and 'audio-input' in html
+          for src,dst in [('https://cdn.tailwindcss.com','tailwind.js'),('https://unpkg.com/lucide@latest','lucide.js'),('https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js','lame.min.js')]:
+              assert src in html, src
+              html=html.replace(src,dst)
+              assert Path(dst).stat().st_size>5000
+          p.write_text(html)
+          class JS(HTMLParser):
+              def __init__(self): super().__init__(); self.capture=False; self.scripts=[]
+              def handle_starttag(self,tag,attrs): self.capture=tag=='script' and 'src' not in dict(attrs) if tag=='script' else self.capture
+              def handle_endtag(self,tag):
+                  if tag=='script': self.capture=False
+              def handle_data(self,data):
+                  if self.capture: self.scripts.append(data)
+          parser=JS();parser.feed(html);Path('/tmp/site-inline.js').write_text('\n'.join(parser.scripts))
+          print('HTML original preservado; somente URLs das tres bibliotecas substituidas por arquivos locais.')
+          PY
+          node --check /tmp/site-inline.js
+          node --check tailwind.js
+          node --check lucide.js
+          node --check lame.min.js
+          ls -lh
+      - name: Empacotar a pagina original como APK Android
         shell: bash
         run: |
           set -euo pipefail
           cd android-build
           cat > AndroidManifest.xml <<'XML'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.leinad.silencepro.antigo" android:versionCode="1" android:versionName="1.0">
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.leinad.silencepro.antigo.original" android:versionCode="1" android:versionName="1.0">
             <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="34" />
-            <application android:label="Silence Pro antigo" android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:extractNativeLibs="true" android:supportsRtl="true">
-              <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait">
+            <application android:label="Silence Pro antigo" android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:supportsRtl="true">
+              <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
                 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
               </activity>
             </application>
@@ -83,86 +68,75 @@ jobs:
           cat > res/drawable/icon.xml <<'XML'
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
             <path android:fillColor="#111827" android:pathData="M0,0H108V108H0Z"/>
-            <path android:strokeColor="#3B82F6" android:strokeWidth="9" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M39,40L79,80M39,68L79,28M39,40a13,13 0,1 0,-1,1M39,68a13,13 0,1 0,-1,1"/>
+            <path android:strokeColor="#3B82F6" android:strokeWidth="7" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M38,37a12,12 0,1 0,-24,0a12,12 0,1 0,24,0M38,71a12,12 0,1 0,-24,0a12,12 0,1 0,24,0M36,44L86,85M36,64L86,23"/>
           </vector>
           XML
           cat > MainActivity.java <<'JAVA'
-          package com.leinad.silencepro.antigo;
-          import android.app.*;
-          import android.os.*;
-          import java.lang.Process;
-          import android.content.*;
-          import android.content.res.ColorStateList;
-          import android.database.Cursor;
-          import android.graphics.Color;
-          import android.graphics.Typeface;
-          import android.graphics.drawable.GradientDrawable;
-          import android.media.MediaMetadataRetriever;
+          package com.leinad.silencepro.antigo.original;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.content.Intent;
           import android.net.Uri;
-          import android.provider.OpenableColumns;
-          import android.view.*;
-          import android.widget.*;
+          import android.view.WindowManager;
+          import android.webkit.*;
+          import android.widget.Toast;
+          import android.util.Base64;
+          import org.json.JSONObject;
           import java.io.*;
-          import java.util.*;
-          import java.util.regex.*;
+          import java.util.UUID;
           public class MainActivity extends Activity {
-            final int BG=0xff030712,PANEL=0xff1f2937,BLUE=0xff2563eb,WHITE=0xfff3f4f6,MUTED=0xff9ca3af,GREEN=0xff4ade80;
-            LinearLayout root, settings; TextView selected,status,stats,thLabel,duLabel,padLabel; ProgressBar progress; Button choose,process,save,single,parts,cancel; SeekBar th,du,pad; VideoView preview; ArrayList<Uri> inputs=new ArrayList<>(); boolean multi=false,busy=false,wasVideo=false; volatile boolean cancelled=false; volatile Process engine; File output; String outName; File jobDir;
-            int dp(float n){return (int)(getResources().getDisplayMetrics().density*n+0.5f);}
-            GradientDrawable shape(int color,int radius){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;}
-            TextView text(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);return t;}
-            TextView title(String s,int size){TextView t=text(s,size,WHITE);t.setTypeface(null,Typeface.BOLD);return t;}
-            LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
-            LinearLayout panel(){LinearLayout l=column();l.setPadding(dp(16),dp(16),dp(16),dp(16));l.setBackground(shape(PANEL,16));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(14);root.addView(l,p);return l;}
-            void add(LinearLayout p,View v){LinearLayout.LayoutParams q=new LinearLayout.LayoutParams(-1,-2);q.bottomMargin=dp(8);p.addView(v,q);}
-            Button button(String s, int color){Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setTextColor(WHITE);b.setTextSize(15);b.setTypeface(null,Typeface.BOLD);b.setBackground(shape(color,12));b.setMinHeight(dp(46));return b;}
-            void row(LinearLayout p,Button... bs){LinearLayout r=new LinearLayout(this);for(Button b:bs){LinearLayout.LayoutParams q=new LinearLayout.LayoutParams(0,dp(56),1);q.setMargins(dp(3),dp(4),dp(3),dp(4));r.addView(b,q);}add(p,r);}
-            SeekBar slider(LinearLayout p,TextView label,int max,int value){add(p,label);SeekBar bar=new SeekBar(this);bar.setMax(max);bar.setProgress(value);bar.setProgressTintList(ColorStateList.valueOf(BLUE));bar.setThumbTintList(ColorStateList.valueOf(BLUE));add(p,bar);bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}public void onProgressChanged(SeekBar b,int v,boolean user){labels();}});return bar;}
-            void labels(){if(th!=null&&du!=null&&pad!=null){thLabel.setText("Volume de corte: "+(th.getProgress()-80)+" dB");duLabel.setText(String.format(Locale.US,"Silêncio mínimo: %.2f s",(du.getProgress()+1)/100.0));padLabel.setText(String.format(Locale.US,"Margem natural: %.2f s",pad.getProgress()/100.0));}}
-            void preset(int db,int min,int margin){th.setProgress(db+80);du.setProgress(min-1);pad.setProgress(margin);labels();}
-            @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-              ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);root=column();root.setPadding(dp(16),dp(23),dp(16),dp(24));root.setFitsSystemWindows(true);scroll.addView(root);setContentView(scroll);
-              add(root,title("✂  Silence Pro antigo",26));add(root,text("by Leinad  •  Motor FFmpeg offline",14,MUTED));
-              LinearLayout upload=panel();add(upload,title("Importar áudio ou vídeo",18));choose=button("Selecionar arquivo",BLUE);add(upload,choose);selected=text("MP3, WAV, M4A, AAC, FLAC, OGG, MP4, MOV, WEBM, MKV",13,MUTED);add(upload,selected);choose.setOnClickListener(v->pick());
-              LinearLayout mode=panel();add(mode,title("Modo de processamento",18));single=button("Arquivo único",BLUE);parts=button("Partes de vídeo",0xff374151);row(mode,single,parts);single.setOnClickListener(v->mode(false));parts.setOnClickListener(v->mode(true));
-              settings=panel();add(settings,title("Ajustes de corte",18));add(settings,text("Estratégia de retenção",14,MUTED));Button extremo=button("Extremo",0xff991b1b),viral=button("Viral Max",BLUE),natural=button("Natural",0xff166534);row(settings,extremo,viral,natural);extremo.setOnClickListener(v->preset(-30,4,2));viral.setOnClickListener(v->preset(-30,10,5));natural.setOnClickListener(v->preset(-40,30,5));
-              thLabel=text("",15,WHITE);duLabel=text("",15,WHITE);padLabel=text("",15,WHITE);th=slider(settings,thLabel,70,50);du=slider(settings,duLabel,299,9);pad=slider(settings,padLabel,50,5);labels();
-              process=button("Remover silêncios",BLUE);process.setEnabled(false);add(root,process);process.setOnClickListener(v->start());
-              LinearLayout activity=panel();add(activity,title("Estado do processamento",18));status=text("Aguardando arquivo…",14,MUTED);add(activity,status);progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setIndeterminate(false);progress.setMax(100);progress.setProgressTintList(ColorStateList.valueOf(BLUE));add(activity,progress);cancel=button("Cancelar",0xff991b1b);cancel.setVisibility(View.GONE);add(activity,cancel);cancel.setOnClickListener(v->{cancelled=true;Process p=engine;if(p!=null)p.destroy();status.setText("Cancelando…");});
-              LinearLayout result=panel();add(result,title("Arquivo pronto",18));stats=text("O resultado aparecerá aqui.",14,GREEN);add(result,stats);preview=new VideoView(this);preview.setVisibility(View.GONE);result.addView(preview,new LinearLayout.LayoutParams(-1,dp(190)));MediaController mc=new MediaController(this);mc.setAnchorView(preview);preview.setMediaController(mc);save=button("Salvar arquivo",BLUE);save.setEnabled(false);add(result,save);save.setOnClickListener(v->save());add(root,text("“Que Ele cresça e eu diminua.” — João 3:30",12,MUTED));
+            private static final String HOST="silencepro.app.local", HOME="https://"+HOST+"/index.html";
+            private static final int PICK=20,SAVE=21;
+            private WebView web;
+            private ValueCallback<Uri[]> picker;
+            private boolean choosingSave=false;
+            private long total=0, written=0;
+            private volatile String token;
+            private OutputStream output;
+            private final String hook="(function(){if(window.__spHook)return;window.__spHook=true;window.__spPrepare=function(url,name){fetch(url).then(function(r){return r.blob()}).then(function(b){window.__spResult=b;SilenceSave.ready(name,b.type,b.size)}).catch(function(){SilenceSave.error('Nao foi possivel acessar o MP3.')})};document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[download]');if(a&&a.href.indexOf('blob:')===0){e.preventDefault();window.__spPrepare(a.href,a.download||'SilencePro.mp3')}},true)})()";
+            @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(0xff030712);getWindow().setNavigationBarColor(0xff030712);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              web=new WebView(this);web.setBackgroundColor(0xff030712);setContentView(web);
+              WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setMediaPlaybackRequiresUserGesture(false);s.setAllowFileAccess(false);s.setAllowContentAccess(true);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSupportZoom(false);
+              web.addJavascriptInterface(new SaveBridge(),"SilenceSave");
+              web.setWebViewClient(new WebViewClient(){
+                @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){Uri u=r.getUrl();return !("https".equals(u.getScheme())&&HOST.equals(u.getHost()));}
+                @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){Uri u=r.getUrl();if(!"https".equals(u.getScheme())||!HOST.equals(u.getHost()))return null;String p=u.getPath();String f="/index.html".equals(p)?"index.html":"/tailwind.js".equals(p)?"tailwind.js":"/lucide.js".equals(p)?"lucide.js":"/lame.min.js".equals(p)?"lame.min.js":null;if(f==null)return null;try{return new WebResourceResponse(f.endsWith(".html")?"text/html":"application/javascript","UTF-8",getAssets().open(f));}catch(IOException e){return null;}}
+                @Override public void onPageFinished(WebView v,String url){if(HOME.equals(url))v.evaluateJavascript(hook,null);}
+              });
+              web.setWebChromeClient(new WebChromeClient(){@Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> cb,FileChooserParams p){if(picker!=null)picker.onReceiveValue(null);picker=cb;Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*","application/ogg","application/octet-stream"});i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);try{startActivityForResult(i,PICK);}catch(Exception e){picker.onReceiveValue(null);picker=null;toast("Nao foi possivel abrir os arquivos.");}return true;}});
+              web.setDownloadListener((url,ua,disposition,mime,length)->{if(url!=null&&url.startsWith("blob:https://"+HOST+"/")){web.evaluateJavascript("window.__spPrepare&&window.__spPrepare("+JSONObject.quote(url)+","+JSONObject.quote("SilencePro.mp3")+")",null);}});
+              web.loadUrl(HOME);
             }
-            void mode(boolean m){if(busy)return;multi=m;inputs.clear();selected.setText(m?"Selecione vídeos numerados na ordem desejada.":"Selecione um áudio ou vídeo.");single.setBackground(shape(m?0xff374151:BLUE,12));parts.setBackground(shape(m?BLUE:0xff374151,12));choose.setText(m?"Selecionar vídeos":"Selecionar arquivo");process.setEnabled(false);}
-            void pick(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");i.putExtra(Intent.EXTRA_MIME_TYPES,multi?new String[]{"video/*"}:new String[]{"video/*","audio/*"});i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,multi);startActivityForResult(i,10);}
-            String name(Uri uri){try(Cursor c=getContentResolver().query(uri,null,null,null,null)){if(c!=null&&c.moveToFirst()){int x=c.getColumnIndex(OpenableColumns.DISPLAY_NAME);if(x>=0)return c.getString(x);}}catch(Exception ignored){}return "arquivo";}
-            @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(res!=RESULT_OK||data==null)return;if(req==10){inputs.clear();if(data.getClipData()!=null){for(int i=0;i<data.getClipData().getItemCount();i++)inputs.add(data.getClipData().getItemAt(i).getUri());}else if(data.getData()!=null)inputs.add(data.getData());if(multi)Collections.sort(inputs,(a,b)->name(a).compareToIgnoreCase(name(b)));if(!multi&&inputs.size()>1)inputs.subList(1,inputs.size()).clear();selected.setText(inputs.isEmpty()?"Nenhum arquivo":inputs.size()==1?name(inputs.get(0)):inputs.size()+" vídeos selecionados (ordem por nome)");process.setEnabled(!inputs.isEmpty());}else if(req==11&&data.getData()!=null&&output!=null){Uri target=data.getData();File f=output;new Thread(()->{try(InputStream in=new FileInputStream(f);OutputStream out=getContentResolver().openOutputStream(target,"w")){if(out==null)throw new IOException("Não foi possível salvar");copy(in,out);runOnUiThread(()->Toast.makeText(this,"Arquivo salvo!",Toast.LENGTH_LONG).show());}catch(Exception e){runOnUiThread(()->Toast.makeText(this,"Erro ao salvar: "+e.getMessage(),Toast.LENGTH_LONG).show());}}).start();}}
-            void save(){if(output==null)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(wasVideo?"video/mp4":"audio/mpeg");i.putExtra(Intent.EXTRA_TITLE,outName);startActivityForResult(i,11);}
-            void copy(InputStream in,OutputStream out)throws IOException{byte[] buf=new byte[262144];int n;while((n=in.read(buf))!=-1){if(cancelled&&busy)throw new IOException("Cancelado");out.write(buf,0,n);}}
-            void remove(File f){if(f==null)return;if(f.isDirectory()){File[] fs=f.listFiles();if(fs!=null)for(File x:fs)remove(x);}f.delete();}
-            void state(String s,int p){runOnUiThread(()->{status.setText(s);progress.setProgress(p);});}
-            String fmt(double d){return String.format(Locale.US,"%.6f",d);}
-            String ffmpeg(String... args)throws Exception{if(cancelled)throw new IOException("Cancelado");ArrayList<String> cmd=new ArrayList<>();cmd.add(new File(getApplicationInfo().nativeLibraryDir,"libffmpeg.so").getAbsolutePath());cmd.addAll(Arrays.asList("-hide_banner","-nostdin","-y"));cmd.addAll(Arrays.asList(args));Process p=new ProcessBuilder(cmd).redirectErrorStream(true).start();engine=p;StringBuilder b=new StringBuilder();try(BufferedReader r=new BufferedReader(new InputStreamReader(p.getInputStream()))){String line;while((line=r.readLine())!=null){b.append(line).append('\n');if(cancelled){p.destroy();throw new IOException("Cancelado");}}}finally{engine=null;}int rc=p.waitFor();if(cancelled)throw new IOException("Cancelado");if(rc!=0)throw new IOException(b.substring(Math.max(0,b.length()-900)));return b.toString();}
-            class Media{double duration;boolean video;ArrayList<double[]> keep=new ArrayList<>();double kept;}
-            Media detect(File in,int db,double minimum,double padSec)throws Exception{String log=ffmpeg("-i",in.getAbsolutePath(),"-map","0:a:0","-vn","-af","highpass=f=70,silencedetect=n="+db+"dB:d="+fmt(Math.max(0.08,minimum)),"-f","null","-");Media m=new Media();Matcher dur=Pattern.compile("Duration: (\\d+):(\\d+):([0-9.]+)").matcher(log);if(dur.find())m.duration=3600*Double.parseDouble(dur.group(1))+60*Double.parseDouble(dur.group(2))+Double.parseDouble(dur.group(3));if(m.duration<=0)throw new IOException("Não foi possível ler a duração do arquivo.");m.video=Pattern.compile("(?m)^.*Stream #.*Video:.*$").matcher(log).find()&&!log.contains("(attached pic)");ArrayList<double[]> cuts=new ArrayList<>();Matcher events=Pattern.compile("silence_(start|end):\\s*(-?[0-9.]+)").matcher(log);double start=-1;while(events.find()){double v=Double.parseDouble(events.group(2));if(events.group(1).equals("start"))start=Math.max(0,v);else if(start>=0){addCut(cuts,start,v,padSec,m.duration);start=-1;}}if(start>=0)addCut(cuts,start,m.duration,padSec,m.duration);double cursor=0;for(double[] c:cuts){if(c[0]-cursor>=0.09)m.keep.add(new double[]{cursor,c[0]});cursor=Math.max(cursor,c[1]);}if(m.duration-cursor>=0.09||cuts.isEmpty())m.keep.add(new double[]{cursor,m.duration});if(m.keep.isEmpty())throw new IOException("Todo o áudio foi considerado silêncio. Reduza o volume de corte.");for(double[] r:m.keep)m.kept+=r[1]-r[0];return m;}
-            void addCut(ArrayList<double[]> cuts,double a,double b,double padSec,double total){a=Math.max(0,Math.min(total,a));b=Math.max(0,Math.min(total,b));double margin=Math.min(Math.min(0.18,padSec),(b-a)*0.35);a+=margin;b-=margin;if(b-a<0.045)return;if(!cuts.isEmpty()&&a<=cuts.get(cuts.size()-1)[1]+0.08)cuts.get(cuts.size()-1)[1]=Math.max(cuts.get(cuts.size()-1)[1],b);else cuts.add(new double[]{a,b});}
-            void render(File in,File out,Media m,boolean normalize,int width,int height)throws Exception{if(m.keep.size()>350)throw new IOException("Muitos cortes. Use partes menores ou aumente o silêncio mínimo.");StringBuilder f=new StringBuilder();int n=m.keep.size();for(int i=0;i<n;i++){double[] r=m.keep.get(i);double len=r[1]-r[0];double fade=Math.min(0.012,len/4);if(m.video){f.append("[0:v:0]trim=start=").append(fmt(r[0])).append(":end=").append(fmt(r[1])).append(",setpts=PTS-STARTPTS[v").append(i).append("];");}f.append("[0:a:0]atrim=start=").append(fmt(r[0])).append(":end=").append(fmt(r[1])).append(",asetpts=PTS-STARTPTS,afade=t=in:st=0:d=").append(fmt(fade)).append(",afade=t=out:st=").append(fmt(Math.max(0,len-fade))).append(":d=").append(fmt(fade)).append("[a").append(i).append("];");}for(int i=0;i<n;i++){if(m.video)f.append("[v").append(i).append("]");f.append("[a").append(i).append("]");}f.append("concat=n=").append(n).append(":v=").append(m.video?1:0).append(":a=1");if(m.video){f.append("[vcat][acat];[vcat]");if(normalize)f.append("scale=").append(width).append(":").append(height).append(":force_original_aspect_ratio=decrease,pad=").append(width).append(":").append(height).append(":(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[vout];");else f.append("scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1[vout];");f.append("[acat]aresample=48000[aout]");}else f.append("[aout]");File filter=new File(jobDir,"filter.txt");try(FileWriter w=new FileWriter(filter)){w.write(f.toString());}ArrayList<String> a=new ArrayList<>(Arrays.asList("-i",in.getAbsolutePath(),"-filter_complex_script",filter.getAbsolutePath()));if(m.video){a.addAll(Arrays.asList("-map","[vout]","-map","[aout]","-c:v","libx264","-preset","ultrafast","-crf","23","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-ac","2","-ar","48000","-movflags","+faststart","-threads","4"));}else a.addAll(Arrays.asList("-map","[aout]","-c:a","libmp3lame","-b:a","192k"));a.add(out.getAbsolutePath());ffmpeg(a.toArray(new String[0]));}
-            void start(){if(busy||inputs.isEmpty())return;busy=true;cancelled=false;choose.setEnabled(false);single.setEnabled(false);parts.setEnabled(false);process.setEnabled(false);save.setEnabled(false);preview.stopPlayback();preview.setVisibility(View.GONE);cancel.setVisibility(View.VISIBLE);stats.setText("Processando…");int db=th.getProgress()-80;double minimum=(du.getProgress()+1)/100.0,margin=pad.getProgress()/100.0;ArrayList<Uri> files=new ArrayList<>(inputs);boolean merge=multi&&files.size()>1;new Thread(()->{try{remove(jobDir);jobDir=new File(getCacheDir(),"silence-"+System.currentTimeMillis());if(!jobDir.mkdirs())throw new IOException("Não foi possível criar a pasta do trabalho");double total=0,kept=0;ArrayList<File> results=new ArrayList<>();int w=1280,h=720;for(int i=0;i<files.size();i++){state("Importando "+(i+1)+"/"+files.size(),5+80*i/files.size());File in=new File(jobDir,"input-"+i);try(InputStream stream=getContentResolver().openInputStream(files.get(i));OutputStream dst=new FileOutputStream(in)){if(stream==null)throw new IOException("Arquivo inacessível");copy(stream,dst);}state("Detectando silêncios… "+(i+1)+"/"+files.size(),10+80*i/files.size());Media media=detect(in,db,minimum,margin);if(merge&&!media.video)throw new IOException("O modo Partes exige vídeos.");if(i==0&&merge){MediaMetadataRetriever mm=new MediaMetadataRetriever();try{mm.setDataSource(in.getAbsolutePath());int mw=Integer.parseInt(mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));int mh=Integer.parseInt(mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));String rot=mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);if("90".equals(rot)||"270".equals(rot)){int t=mw;mw=mh;mh=t;}if(mh>mw){w=720;h=1280;}}catch(Exception ignored){}finally{mm.release();}}File out=new File(jobDir,"part-"+i+(media.video?".mp4":".mp3"));state("Removendo silêncios… "+(i+1)+"/"+files.size(),20+70*i/files.size());render(in,out,media,merge,w,h);in.delete();results.add(out);total+=media.duration;kept+=media.kept;wasVideo=media.video;}if(merge){state("Unindo partes…",95);File list=new File(jobDir,"concat.txt");try(FileWriter fw=new FileWriter(list)){for(File f:results)fw.write("file '"+f.getAbsolutePath()+"'\n");}output=new File(jobDir,"silence-pro.mp4");ffmpeg("-f","concat","-safe","0","-i",list.getAbsolutePath(),"-c","copy","-movflags","+faststart",output.getAbsolutePath());for(File f:results)f.delete();}else output=results.get(0);if(cancelled||output.length()==0)throw new IOException("Processamento não concluído.");outName="SilencePro_"+System.currentTimeMillis()+(wasVideo?".mp4":".mp3");final String summary=String.format(Locale.US,"%.1fs → %.1fs · %.1f%% removidos",total,kept,Math.max(0,100*(total-kept)/total));state("Processamento concluído!",100);runOnUiThread(()->{stats.setText(summary);save.setEnabled(true);preview.setVisibility(View.VISIBLE);preview.setVideoPath(output.getAbsolutePath());preview.seekTo(1);});}catch(Exception ex){state(cancelled?"Processamento cancelado.":"Erro: "+ex.getMessage(),0);runOnUiThread(()->stats.setText("Nenhum resultado disponível."));}finally{busy=false;runOnUiThread(()->{choose.setEnabled(true);single.setEnabled(true);parts.setEnabled(true);process.setEnabled(true);cancel.setVisibility(View.GONE);});}}).start();}
+            private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
+            private String name(String value){if(value==null||value.trim().isEmpty())return "SilencePro.mp3";String n=value.replace('/','_').replace('\\','_');return n.toLowerCase(java.util.Locale.ROOT).endsWith(".mp3")?n:n+".mp3";}
+            private class SaveBridge {
+              @JavascriptInterface public void ready(String filename,String mime,long size){runOnUiThread(()->{if(!HOME.equals(web.getUrl())||choosingSave||token!=null||size<=0)return;total=size;choosingSave=true;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("audio/mpeg");i.putExtra(Intent.EXTRA_TITLE,name(filename));try{startActivityForResult(i,SAVE);}catch(Exception e){choosingSave=false;toast("Nao foi possivel salvar o MP3.");}});}
+              @JavascriptInterface public void chunk(String id,String data){runOnUiThread(()->{if(token==null||!token.equals(id)||output==null)return;try{byte[] bytes=Base64.decode(data,Base64.DEFAULT);if(bytes.length==0||bytes.length>262144||written+bytes.length>total)throw new IOException("Tamanho invalido");output.write(bytes);written+=bytes.length;if(written==total){output.close();output=null;token=null;toast("MP3 salvo com sucesso!");}else next();}catch(Exception e){fail("Nao foi possivel salvar o MP3.");}});}
+              @JavascriptInterface public void error(String message){runOnUiThread(()->fail(message));}
+            }
+            private void next(){if(token==null)return;long end=Math.min(total,written+196608);String id=JSONObject.quote(token);String script="(function(){var b=window.__spResult;if(!b){SilenceSave.error('Arquivo indisponivel');return;}var r=new FileReader();r.onload=function(){SilenceSave.chunk("+id+",String(r.result).split(',')[1])};r.onerror=function(){SilenceSave.error('Erro ao ler o MP3')};r.readAsDataURL(b.slice("+written+","+end+"))})()";web.evaluateJavascript(script,null);}
+            private void fail(String s){try{if(output!=null)output.close();}catch(IOException ignored){}output=null;token=null;choosingSave=false;toast(s);}
+            @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req==PICK){if(picker!=null){Uri[] selection=WebChromeClient.FileChooserParams.parseResult(result,data);picker.onReceiveValue(selection);picker=null;}return;}if(req==SAVE){choosingSave=false;if(result!=RESULT_OK||data==null||data.getData()==null)return;try{output=getContentResolver().openOutputStream(data.getData(),"w");if(output==null)throw new IOException();written=0;token=UUID.randomUUID().toString();next();}catch(Exception e){fail("Nao foi possivel salvar o MP3.");}}}
+            @Override public void onBackPressed(){if(web.canGoBack())web.goBack();else super.onBackPressed();}
+            @Override protected void onDestroy(){if(picker!=null)picker.onReceiveValue(null);try{if(output!=null)output.close();}catch(IOException ignored){}if(web!=null){web.removeJavascriptInterface("SilenceSave");web.destroy();}super.onDestroy();}
           }
           JAVA
           BT="$ANDROID_HOME/build-tools/35.0.0"
           JAR="$ANDROID_HOME/platforms/android-35/android.jar"
           "$BT/aapt2" compile --dir res -o compiled.zip
-          "$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml -o base.apk compiled.zip
+          "$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml -A assets -o base.apk compiled.zip
           javac -encoding UTF-8 -source 8 -target 8 -classpath "$JAR" -d classes MainActivity.java
           jar cf classes.jar -C classes .
           "$BT/d8" --lib "$JAR" --min-api 23 --output . classes.jar
-          zip -0 base.apk classes.dex lib/arm64-v8a/libffmpeg.so
-          "$BT/zipalign" -P 16 -f 4 base.apk aligned.apk
-          keytool -genkeypair -keystore temporary-signing.jks -storepass android -keypass android -alias silencepro -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Silence Pro antigo Test Build'
-          "$BT/apksigner" sign --ks temporary-signing.jks --ks-pass pass:android --key-pass pass:android --out SilencePro-antigo.apk aligned.apk
-          "$BT/apksigner" verify --verbose SilencePro-antigo.apk
-          "$BT/aapt" dump badging SilencePro-antigo.apk
+          zip -0 base.apk classes.dex
+          "$BT/zipalign" -f 4 base.apk aligned.apk
+          keytool -genkeypair -keystore temporary-signing.jks -storepass android -keypass android -alias silencepro -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Silence Pro antigo Original'
+          "$BT/apksigner" sign --ks temporary-signing.jks --ks-pass pass:android --key-pass pass:android --out SilencePro-antigo-original.apk aligned.apk
+          "$BT/apksigner" verify --verbose SilencePro-antigo-original.apk
+          "$BT/aapt" dump badging SilencePro-antigo-original.apk
+          unzip -t SilencePro-antigo-original.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: SilencePro-antigo-Android
-          path: android-build/SilencePro-antigo.apk
+          name: SilencePro-antigo-original-Android
+          path: android-build/SilencePro-antigo-original.apk
           if-no-files-found: error
