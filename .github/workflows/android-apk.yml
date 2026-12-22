@@ -7,18 +7,20 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018
       - name: Preparar Android SDK e motor FFmpeg
         shell: bash
         run: |
           set -euo pipefail
           SDK="$ANDROID_HOME"
-          NDK=$(find "$SDK/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          if [ -z "$NDK" ]; then sdkmanager 'ndk;27.2.12479018'; NDK="$SDK/ndk/27.2.12479018"; fi
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          NDK="$SDK/ndk/27.2.12479018"
+          test -d "$NDK"
           TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CC="$TC/aarch64-linux-android23-clang" CXX="$TC/aarch64-linux-android23-clang++" AR="$TC/llvm-ar" RANLIB="$TC/llvm-ranlib" STRIP="$TC/llvm-strip" NM="$TC/llvm-nm"
           export CFLAGS='-fPIC -O2' LDFLAGS='-Wl,-z,max-page-size=16384'
