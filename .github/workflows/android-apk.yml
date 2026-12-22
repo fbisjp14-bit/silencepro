@@ -1,10 +1,11 @@
-name: Silence Pro Android offline
+name: Silence Pro antigo Android offline
 on:
   push:
     branches: [android-apk]
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -14,7 +15,24 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018
+      - name: Recuperar motor FFmpeg já compilado
+        id: reuse
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: SilencePro-Android
+          run-id: 51146559608
+          github-token: ${{ github.token }}
+          path: previous-apk
+      - name: Extrair motor FFmpeg validado
+        if: steps.reuse.outcome == 'success'
+        run: |
+          set -euo pipefail
+          mkdir -p android-build/lib/arm64-v8a android-build/res/drawable android-build/classes
+          unzip -p previous-apk/SilencePro.apk lib/arm64-v8a/libffmpeg.so > android-build/lib/arm64-v8a/libffmpeg.so
+          test -s android-build/lib/arm64-v8a/libffmpeg.so
       - name: Preparar Android SDK e motor FFmpeg
+        if: steps.reuse.outcome != 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -53,9 +71,9 @@ jobs:
           set -euo pipefail
           cd android-build
           cat > AndroidManifest.xml <<'XML'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.leinad.silencepro" android:versionCode="1" android:versionName="1.0">
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.leinad.silencepro.antigo" android:versionCode="1" android:versionName="1.0">
             <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="34" />
-            <application android:label="Silence Pro" android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:extractNativeLibs="true" android:supportsRtl="true">
+            <application android:label="Silence Pro antigo" android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:extractNativeLibs="true" android:supportsRtl="true">
               <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait">
                 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
               </activity>
@@ -69,7 +87,7 @@ jobs:
           </vector>
           XML
           cat > MainActivity.java <<'JAVA'
-          package com.leinad.silencepro;
+          package com.leinad.silencepro.antigo;
           import android.app.*;
           import android.os.*;
           import java.lang.Process;
@@ -104,7 +122,7 @@ jobs:
             void preset(int db,int min,int margin){th.setProgress(db+80);du.setProgress(min-1);pad.setProgress(margin);labels();}
             @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
               ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);root=column();root.setPadding(dp(16),dp(23),dp(16),dp(24));root.setFitsSystemWindows(true);scroll.addView(root);setContentView(scroll);
-              add(root,title("✂  Silence Pro",30));add(root,text("by Leinad  •  Motor FFmpeg offline",14,MUTED));
+              add(root,title("✂  Silence Pro antigo",26));add(root,text("by Leinad  •  Motor FFmpeg offline",14,MUTED));
               LinearLayout upload=panel();add(upload,title("Importar áudio ou vídeo",18));choose=button("Selecionar arquivo",BLUE);add(upload,choose);selected=text("MP3, WAV, M4A, AAC, FLAC, OGG, MP4, MOV, WEBM, MKV",13,MUTED);add(upload,selected);choose.setOnClickListener(v->pick());
               LinearLayout mode=panel();add(mode,title("Modo de processamento",18));single=button("Arquivo único",BLUE);parts=button("Partes de vídeo",0xff374151);row(mode,single,parts);single.setOnClickListener(v->mode(false));parts.setOnClickListener(v->mode(true));
               settings=panel();add(settings,title("Ajustes de corte",18));add(settings,text("Estratégia de retenção",14,MUTED));Button extremo=button("Extremo",0xff991b1b),viral=button("Viral Max",BLUE),natural=button("Natural",0xff166534);row(settings,extremo,viral,natural);extremo.setOnClickListener(v->preset(-30,4,2));viral.setOnClickListener(v->preset(-30,10,5));natural.setOnClickListener(v->preset(-40,30,5));
@@ -139,12 +157,12 @@ jobs:
           "$BT/d8" --lib "$JAR" --min-api 23 --output . classes.jar
           zip -0 base.apk classes.dex lib/arm64-v8a/libffmpeg.so
           "$BT/zipalign" -P 16 -f 4 base.apk aligned.apk
-          keytool -genkeypair -keystore temporary-signing.jks -storepass android -keypass android -alias silencepro -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Silence Pro Test Build'
-          "$BT/apksigner" sign --ks temporary-signing.jks --ks-pass pass:android --key-pass pass:android --out SilencePro.apk aligned.apk
-          "$BT/apksigner" verify --verbose SilencePro.apk
-          "$BT/aapt" dump badging SilencePro.apk
+          keytool -genkeypair -keystore temporary-signing.jks -storepass android -keypass android -alias silencepro -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Silence Pro antigo Test Build'
+          "$BT/apksigner" sign --ks temporary-signing.jks --ks-pass pass:android --key-pass pass:android --out SilencePro-antigo.apk aligned.apk
+          "$BT/apksigner" verify --verbose SilencePro-antigo.apk
+          "$BT/aapt" dump badging SilencePro-antigo.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: SilencePro-Android
-          path: android-build/SilencePro.apk
+          name: SilencePro-antigo-Android
+          path: android-build/SilencePro-antigo.apk
           if-no-files-found: error
