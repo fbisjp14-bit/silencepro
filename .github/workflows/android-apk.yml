@@ -1,4 +1,4 @@
-name: Silence Pro antigo - processamento em lote
+name: Silence Pro antigo v2 - ajustes e Downloads
 on:
   push:
     branches: [android-apk]
@@ -14,259 +14,250 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools platforms;android-35 build-tools;35.0.0
-      - name: Recuperar o APK original validado
+      - name: Recuperar o APK em lote validado
         uses: actions/download-artifact@v4
         with:
-          name: SilencePro-antigo-original-Android
-          run-id: 51150054178
+          name: SilencePro-antigo-lote-Android
+          run-id: 51695294492
           github-token: ${{ github.token }}
           path: original
-      - name: Preservar design e adicionar processamento em lote
+      - name: Ajuste personalizado e exportação direta de todos os MP3
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p android-build/assets android-build/res/drawable android-build/classes
-          unzip -q original/SilencePro-antigo-original.apk 'assets/*' -d android-build
+          unzip -q original/SilencePro-antigo-lote.apk 'assets/*' -d android-build
           cd android-build/assets
           python3 - <<'PY'
           from pathlib import Path
           from html.parser import HTMLParser
-          p=Path('index.html')
-          html=p.read_text()
+          p=Path('index.html'); html=p.read_text()
           def rep(a,b):
               global html
-              assert html.count(a)==1, f'Expected exactly one match: {a[:90]}'
+              assert html.count(a)==1, a[:90]
               html=html.replace(a,b,1)
-          rep('id="audio-input" accept=', 'id="audio-input" multiple accept=')
-          rep('Arraste o seu áudio', 'Selecione áudios ou vídeos')
-          rep('ou toque para procurar', 'toque para selecionar um ou vários arquivos')
-          rep('                Remover Silêncios\n', '                <span id="process-label">Remover Silêncios</span>\n')
-          rep('                            MP3 Pronto a Usar!', '                            <span id="result-title-text">MP3 Pronto a Usar!</span>')
-          rep('<div class="mt-6 pt-4 border-t border-gray-700">\n                    <audio', '<div id="preview-wrapper" class="mt-6 pt-4 border-t border-gray-700">\n                    <audio')
-          rep('        let currentFile = null;', '''        let selectedFiles = [], busy = false, activeIndex = 0, activeCount = 1, previewUrl = null;
-                  const processLabel = document.getElementById('process-label');
-                  const loadingText = document.getElementById('loading-text');
-                  const resultTitle = document.getElementById('result-title-text');
-                  const previewWrapper = document.getElementById('preview-wrapper');
-                  let folderWait = null, saveWait = null;
-                  window.__batchFolderResult = function(ok) { if (folderWait) { const done = folderWait; folderWait = null; done(ok); } };
-                  window.__batchSaved = function(ok, message) { if (saveWait) { const done = saveWait; saveWait = null; done({ok, message}); } };
-                  function chooseFolder() {
-                      return new Promise(resolve => {
-                          folderWait = resolve;
-                          try { SilenceSave.pickBatch(); } catch (_) { folderWait = null; resolve(false); }
-                      });
-                  }
-                  function saveBatchFile(blob, filename) {
+          rep('''                    </div>
+                          </div>
+
+                          <div class="space-y-2 pt-2">''','''                    </div>
+                              <button type="button" id="preset-personal" class="w-full py-2 px-3 bg-gray-800 rounded-lg text-xs font-bold border border-gray-700 flex items-center justify-center gap-2">
+                                  <i data-lucide="sliders" class="w-4 h-4"></i><span>Meu ajuste</span>
+                              </button>
+                          </div>
+
+                          <div class="space-y-2 pt-2">''')
+          rep('''                    <a id="download-btn" href="#" download="audio_viral_limpo.mp3"''','''                    <button type="button" id="download-btn"''')
+          rep('''                        BAIXAR MP3
+                              </a>''','''                        <span id="download-label">BAIXAR MP3</span>
+                              </button>''')
+          rep("        const presetNatural = document.getElementById('preset-natural');","        const presetNatural = document.getElementById('preset-natural');\n        const presetPersonal = document.getElementById('preset-personal');\n        const downloadLabel = document.getElementById('download-label');")
+          start=html.index('        let folderWait = null')
+          end=html.index('        function clearPreview()',start)
+          html=html[:start]+'''        let stageWait = null, publishWait = null, pendingCount = 0, savedCount = 0, totalReady = 0;
+                  window.__stageDone = function(ok, message) { if (stageWait) { const done = stageWait; stageWait = null; done({ok, message}); } };
+                  window.__publishDone = function(saved, remaining, message) { if (publishWait) { const done = publishWait; publishWait = null; done({saved, remaining, message}); } };
+                  function stageFile(blob, filename) {
                       return new Promise((resolve, reject) => {
                           window.__spResult = blob;
-                          saveWait = result => {
+                          stageWait = result => {
                               window.__spResult = null;
-                              result.ok ? resolve(result.message) : reject(new Error(result.message || 'Falha ao salvar'));
+                              result.ok ? resolve(result.message) : reject(new Error(result.message || 'Falha ao preparar MP3'));
                           };
-                          try { SilenceSave.beginBatch(filename, blob.size); } catch (e) { saveWait = null; window.__spResult = null; reject(e); }
+                          try { SilenceSave.stage(filename, blob.size); } catch (e) { stageWait = null; window.__spResult = null; reject(e); }
                       });
                   }
-                  function clearPreview() {
-                      audioPreview.pause();
-                      audioPreview.removeAttribute('src');
-                      audioPreview.load();
-                      if (previewUrl) URL.revokeObjectURL(previewUrl);
-                      previewUrl = null;
-                  }''')
-          rep('            line.innerHTML = '+chr(96)+'<span class="text-gray-600">[${time}]</span> ${msg}'+chr(96)+';', '''            const stamp = document.createElement('span');
-                      stamp.className = 'text-gray-600';
-                      stamp.textContent = '[' + time + '] ';
-                      line.append(stamp, document.createTextNode(String(msg)));''')
-          start=html.index('        function handleFile(file) {')
-          end=html.index('        function setLoadingPercent(value)',start)
-          html=html[:start]+'''        function handleFiles(files) {
-                      if (busy || !files || !files.length) return;
-                      const validExts = ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac', '.mp4', '.mov', '.webm', '.mkv'];
-                      const candidates = Array.from(files);
-                      const valid = candidates.filter(file => {
-                          const ext = file.name.includes('.') ? file.name.substring(file.name.lastIndexOf('.')).toLowerCase() : '';
-                          return file.type.startsWith('audio/') || file.type.startsWith('video/') || validExts.includes(ext);
+                  function publishAll() {
+                      return new Promise(resolve => {
+                          publishWait = resolve;
+                          try { SilenceSave.publishAll(); } catch (e) { publishWait = null; resolve({saved:0, remaining:pendingCount,message:e.message}); }
                       });
-                      logContainer.innerHTML = '';
-                      if (!valid.length) {
-                          log('Nenhum arquivo válido. Selecione áudios ou vídeos.', 'error');
-                          return;
-                      }
-                      selectedFiles = valid;
-                      clearPreview();
-                      fileNameEl.textContent = valid.length === 1 ? valid[0].name : valid.length + ' arquivos selecionados';
-                      fileSizeEl.textContent = (valid.reduce((sum, f) => sum + f.size, 0) / (1024 * 1024)).toFixed(2) + ' MB';
-                      fileInfoEl.classList.remove('hidden');
-                      processBtn.disabled = false;
-                      processLabel.textContent = valid.length > 1 ? 'Processar ' + valid.length + ' arquivos' : 'Remover Silêncios';
-                      valid.forEach(f => log('Selecionado: ' + f.name, 'info'));
-                      if (valid.length !== candidates.length) log((candidates.length - valid.length) + ' arquivo(s) de formato inválido ignorado(s).', 'warn');
-                      resultPanel.classList.add('hidden');
                   }
-                  fileInput.addEventListener('click', e => { e.target.value = ''; });
-                  fileInput.addEventListener('change', e => handleFiles(e.target.files));
-                  dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('border-blue-500', 'bg-gray-800/50'); });
-                  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('border-blue-500', 'bg-gray-800/50'));
-                  dropZone.addEventListener('drop', e => { e.preventDefault(); dropZone.classList.remove('border-blue-500', 'bg-gray-800/50'); handleFiles(e.dataTransfer.files); });
-          
           '''+html[end:]
-          rep('            setLoadingPercent(value);','            setLoadingPercent((activeIndex * 100 + value) / activeCount);')
-          start=html.index('        // MOTOR PRINCIPAL DE PROCESSAMENTO')
-          end=html.index('    </script>',start)
-          old=html[start:end]
-          engine_start=old.index('                await updateLoadingPercentAsync(5);')
-          engine_end=old.index('                const url = URL.createObjectURL(blob);')
-          engine=old[engine_start:engine_end]
-          engine=engine.replace('currentFile', 'file')
-          engine=engine.replace('parseFloat(thresholdInput.value)', 'settings.threshold').replace('parseFloat(durationInput.value)', 'settings.duration').replace('parseFloat(paddingInput.value)', 'settings.padding')
-          assert 'new lamejs.Mp3Encoder(1, sampleRate, 128)' in engine
-          assert 'const blob = new Blob(mp3Data' in engine
-          html=html[:start]+'''        // Motor original, chamado individualmente para cada arquivo.
-                  async function processAudio(file, settings) {
-          '''+engine+'''                const origSec = (channelData.length / sampleRate).toFixed(1);
-                          const newSec = (totalProcessedSamples / sampleRate).toFixed(1);
-                          const percent = Math.round((1 - totalProcessedSamples / channelData.length) * 100);
-                          return {blob, origSec, newSec, percent};
+          start=html.index("        thresholdInput.addEventListener('input', updateSliderUI);")
+          end=html.index('        function log(msg, type',start)
+          html=html[:start]+'''        const presets = {
+                      extremo: {threshold:-30,duration:0.04,padding:0.02},
+                      viral: {threshold:-30,duration:0.10,padding:0.05},
+                      natural: {threshold:-40,duration:0.30,padding:0.05}
+                  };
+                  const presetKeys = ['extremo','viral','natural','personal'];
+                  const presetButtons = {extremo:presetExtremo,viral:presetAgressivo,natural:presetNatural,personal:presetPersonal};
+                  const colors = {extremo:'red',viral:'blue',natural:'green',personal:'blue'};
+                  let personal = {threshold:-35,duration:0.18,padding:0.09}, activePreset = 'personal';
+                  function validSettings(value) {
+                      return value && ['threshold','duration','padding'].every(k=>typeof value[k]==='number'&&Number.isFinite(value[k])) &&
+                          value.threshold>=-80&&value.threshold<=-10&&value.duration>=0.01&&value.duration<=3&&value.padding>=0&&value.padding<=0.5;
                   }
-                  function outputName(file, used) {
-                      const stem = 'SilencePro_' + file.name.replace(/\\.[^/.]+$/, '');
-                      let n = stem + '.mp3', index = 2;
-                      while (used.has(n.toLowerCase())) n = stem + ' (' + index++ + ').mp3';
-                      used.add(n.toLowerCase());
-                      return n;
-                  }
-                  processBtn.addEventListener('click', async () => {
-                      if (busy || !selectedFiles.length) return;
-                      busy = true;
-                      const files = selectedFiles.slice(), batch = files.length > 1;
-                      const settings = {threshold: Number(thresholdInput.value), duration: Number(durationInput.value), padding: Number(paddingInput.value)};
-                      const controls = [processBtn, fileInput, thresholdInput, durationInput, paddingInput, presetExtremo, presetAgressivo, presetNatural];
-                      controls.forEach(c => c.disabled = true);
-                      let successes = 0, failures = 0, used = new Set();
+                  function readSettings() {
+                      let raw = null;
+                      try { raw = SilenceSave.loadSettings(); } catch (_) {}
+                      if (!raw) try { raw = localStorage.getItem('silence-settings-v2'); } catch (_) {}
                       try {
-                          if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
-                          if (audioContext.state === 'suspended') await audioContext.resume();
-                          if (batch && !await chooseFolder()) { log('Lote cancelado: nenhuma pasta de destino selecionada.', 'warn'); return; }
-                          clearPreview();
-                          resultPanel.classList.add('hidden');
-                          loadingOverlay.classList.remove('hidden');
-                          loadingOverlay.classList.add('flex');
-                          activeCount = files.length;
-                          setLoadingPercent(0);
-                          logContainer.innerHTML = '';
-                          for (activeIndex = 0; activeIndex < files.length; activeIndex++) {
-                              const file = files[activeIndex];
-                              loadingText.textContent = batch ? 'Arquivo ' + (activeIndex + 1) + ' de ' + files.length : 'Removendo silêncios...';
-                              await updateLoadingPercentAsync(0);
-                              log('[' + (activeIndex + 1) + '/' + files.length + '] ' + file.name, 'info');
-                              try {
-                                  const result = await processAudio(file, settings);
-                                  const name = outputName(file, used);
-                                  if (!result.blob.size) throw new Error('O MP3 está vazio.');
-                                  if (batch) {
-                                      loadingText.textContent = 'Salvando ' + (activeIndex + 1) + ' de ' + files.length;
-                                      const savedName = await saveBatchFile(result.blob, name);
-                                      log('Salvo: ' + (savedName || name), 'success');
-                                  } else {
+                          const stored = JSON.parse(raw);
+                          if (stored && validSettings(stored.personal)) personal = stored.personal;
+                          if (stored && presetKeys.includes(stored.active)) activePreset = stored.active;
+                      } catch (_) {}
+                  }
+                  function persistSettings() {
+                      const value = JSON.stringify({personal,active:activePreset});
+                      try { SilenceSave.rememberSettings(value); } catch (_) {}
+                      try { localStorage.setItem('silence-settings-v2',value); } catch (_) {}
+                  }
+                  function markPreset(key) {
+                      for (const k of presetKeys) {
+                          const btn = presetButtons[k], personalButton = k==='personal';
+                          const base = personalButton ? 'w-full py-2 px-3 rounded-lg text-xs font-bold border flex items-center justify-center gap-2 transition-colors' : 'py-2 px-1 rounded-lg text-xs font-bold border transition-colors flex flex-col items-center justify-center text-center';
+                          const activeClasses = {red:'bg-red-600 border-red-500 ring-2 ring-red-500',blue:'bg-blue-600 border-blue-500 ring-2 ring-blue-500',green:'bg-green-600 border-green-500 ring-2 ring-green-500'};
+                          btn.className = base + (k===key ? ' '+activeClasses[colors[k]]+' ring-offset-2 ring-offset-gray-900' : ' bg-gray-800 hover:bg-gray-700 border-gray-700');
+                          btn.setAttribute('aria-pressed',String(k===key));
+                      }
+                  }
+                  function applyPreset(key, remember=true) {
+                      const v = key==='personal' ? personal : presets[key];
+                      activePreset = key;
+                      thresholdInput.value = v.threshold; durationInput.value = v.duration; paddingInput.value = v.padding;
+                      updateSliderUI(); markPreset(key);
+                      if (remember) { persistSettings(); log(key==='personal'?'Meu ajuste restaurado.':'Preset ativado.','info'); }
+                  }
+                  function capturePersonal() {
+                      personal = {threshold:Number(thresholdInput.value),duration:Number(durationInput.value),padding:Number(paddingInput.value)};
+                      activePreset='personal'; updateSliderUI(); markPreset(activePreset); persistSettings();
+                  }
+                  for (const input of [thresholdInput,durationInput,paddingInput]) input.addEventListener('input', capturePersonal);
+                  for (const k of presetKeys) presetButtons[k].addEventListener('click',()=>applyPreset(k));
+                  readSettings(); applyPreset(activePreset,false);
+          '''+html[end:]
+          rep('''            if (busy || !files || !files.length) return;''','''            if (busy || !files || !files.length) return;
+                      if (pendingCount && !window.confirm('Há MP3 ainda não salvos. Selecionar outros arquivos descarta esses resultados. Continuar?')) return;''')
+          rep('''            selectedFiles = valid;''','''            selectedFiles = valid;
+                      if (pendingCount) { SilenceSave.clearPending(); pendingCount=0; }
+                      savedCount=0; totalReady=0;''')
+          rep('''            const controls = [processBtn, fileInput, thresholdInput, durationInput, paddingInput, presetExtremo, presetAgressivo, presetNatural];''','''            const controls = [processBtn, fileInput, thresholdInput, durationInput, paddingInput, presetExtremo, presetAgressivo, presetNatural, presetPersonal, downloadBtn];''')
+          rep('''            if (busy || !selectedFiles.length) return;
+                      busy = true;''','''            if (busy || !selectedFiles.length) return;
+                      if (pendingCount && !window.confirm('Há MP3 ainda não salvos. Processar novamente descarta esses resultados. Continuar?')) return;
+                      busy = true;''')
+          rep('''                if (batch && !await chooseFolder()) { log('Lote cancelado: nenhuma pasta de destino selecionada.', 'warn'); return; }''','''                if (!SilenceSave.clearPending()) throw new Error('Aguarde o salvamento anterior.');
+                          pendingCount=0; savedCount=0; totalReady=0;''')
+          start=html.index('                        if (batch) {\n                            loadingText.textContent')
+          end=html.index('                        successes++;',start)
+          html=html[:start]+'''                        loadingText.textContent = 'Preparando MP3 ' + (activeIndex + 1) + ' de ' + files.length;
+                                  await stageFile(result.blob,name);
+                                  pendingCount++;
+                                  log('Pronto: ' + name, 'success');
+                                  if (!batch) {
                                       previewUrl = URL.createObjectURL(result.blob);
-                                      downloadBtn.href = previewUrl;
-                                      downloadBtn.download = name;
                                       audioPreview.src = previewUrl;
                                       resultTitle.textContent = 'MP3 Pronto a Usar!';
                                       resultStats.textContent = 'Original: ' + result.origSec + 's | Limpo: ' + result.newSec + 's | Redução: ' + result.percent + '%';
-                                      downloadBtn.style.display = '';
                                       previewWrapper.style.display = '';
                                   }
-                                  successes++;
-                              } catch (error) {
-                                  console.error(error);
-                                  failures++;
-                                  log('Falha em ' + file.name + ': ' + (error.message || 'Não foi possível processar ou salvar.'), 'error');
-                              }
-                              await updateLoadingPercentAsync(100);
-                          }
+          '''+html[end:]
+          start=html.index('                if (batch) {\n                    resultTitle.textContent = failures')
+          end=html.index('            } catch (error) {',start)
+          html=html[:start]+'''                totalReady = successes;
+                          downloadBtn.style.display = successes ? '' : 'none';
+                          downloadLabel.textContent = batch ? 'BAIXAR TODOS (' + successes + ')' : 'BAIXAR MP3';
                           if (batch) {
-                              resultTitle.textContent = failures ? 'Lote concluído com avisos' : 'Lote concluído!';
-                              resultStats.textContent = successes + '/' + files.length + ' MP3 salvos na pasta escolhida' + (failures ? ' | ' + failures + ' falha(s)' : '');
-                              downloadBtn.style.display = 'none';
+                              resultTitle.textContent = failures ? 'Lote concluído com avisos' : 'Lote pronto!';
+                              resultStats.textContent = successes + '/' + files.length + ' MP3 prontos' + (failures ? ' | ' + failures + ' falha(s)' : '');
                               previewWrapper.style.display = 'none';
-                              log('Lote finalizado: ' + successes + ' salvo(s), ' + failures + ' falha(s).', failures ? 'warn' : 'success');
+                              log('Lote finalizado: ' + successes + ' pronto(s), ' + failures + ' falha(s).', failures ? 'warn' : 'success');
                           }
                           if (successes || batch) resultPanel.classList.remove('hidden');
-                      } catch (error) {
-                          console.error(error);
-                          log('Não foi possível iniciar o processamento: ' + error.message, 'error');
-                      } finally {
-                          loadingOverlay.classList.add('hidden');
-                          loadingOverlay.classList.remove('flex');
-                          loadingText.textContent = 'Removendo silêncios...';
-                          activeCount = 1; activeIndex = 0;
-                          controls.forEach(c => c.disabled = false);
-                          busy = false;
-                      }
-                  });
           '''+html[end:]
+          rep('''        });
+              </script>
+          </body>''','''        });
+                  downloadBtn.addEventListener('click', async () => {
+                      if (busy || !pendingCount) return;
+                      busy=true;
+                      const controls=[processBtn,fileInput,downloadBtn,thresholdInput,durationInput,paddingInput,presetExtremo,presetAgressivo,presetNatural,presetPersonal];
+                      controls.forEach(c=>c.disabled=true);
+                      downloadLabel.textContent='SALVANDO...';
+                      try {
+                          const r=await publishAll();
+                          savedCount+=r.saved; pendingCount=r.remaining;
+                          resultStats.textContent=savedCount+'/'+totalReady+' MP3 salvos em Downloads'+(pendingCount?' | '+pendingCount+' pendente(s)':'');
+                          if (r.message) log(r.message,pendingCount?'warn':'success');
+                          resultTitle.textContent=pendingCount?'Salvamento incompleto':'Arquivos salvos!';
+                          downloadLabel.textContent=pendingCount?'TENTAR NOVAMENTE ('+pendingCount+')':'SALVO';
+                      } catch (e) { log('Falha ao salvar: '+e.message,'error'); downloadLabel.textContent='TENTAR NOVAMENTE'; }
+                      finally { busy=false; controls.forEach(c=>c.disabled=false); downloadBtn.disabled=!pendingCount; }
+                  });
+              </script>
+          </body>''')
+          rep('''                controls.forEach(c => c.disabled = false);
+                          busy = false;''','''                controls.forEach(c => c.disabled = false);
+                          downloadBtn.disabled=!pendingCount;
+                          busy = false;''')
           p.write_text(html)
           class JS(HTMLParser):
               def __init__(self): super().__init__(); self.capture=False; self.scripts=[]
-              def handle_starttag(self,tag,attrs): self.capture=tag=='script' and 'src' not in dict(attrs) if tag=='script' else self.capture
+              def handle_starttag(self,tag,attrs):
+                  if tag=='script': self.capture='src' not in dict(attrs)
               def handle_endtag(self,tag):
                   if tag=='script': self.capture=False
               def handle_data(self,data):
                   if self.capture: self.scripts.append(data)
-          parser=JS();parser.feed(html);Path('/tmp/site-inline.js').write_text('\n'.join(parser.scripts))
-          print('Original MP3 engine retained; multiple input and batch queue added.')
+          parser=JS();parser.feed(html);Path('/tmp/site-inline-final.js').write_text('\n'.join(parser.scripts))
+          print('Original engine retained; personal preset and one-click Downloads export added.')
           PY
-          node --check /tmp/site-inline.js
-          cat >/tmp/test-batch.js <<'JS'
-          const fs = require('fs'), vm = require('vm'), assert = require('assert');
-          const elements = new Map();
-          class Element {
-            constructor(){ this.className=''; this.style={}; this.disabled=false; this.value=''; this.innerHTML=''; this.children=[]; this.listeners={}; this.classList={add(){},remove(){}}; }
-            addEventListener(k,f){this.listeners[k]=f;}
-            append(...v){this.children.push(...v);}
-            appendChild(v){this.children.push(v);}
-            pause(){} removeAttribute(){} load(){}
+          node --check /tmp/site-inline-final.js
+          cat >/tmp/test-final.js <<'JS'
+          const fs=require('fs'),vm=require('vm'),assert=require('assert');
+          const pref={value:''};
+          const js=fs.readFileSync('/tmp/site-inline-final.js','utf8');
+          function setup(){
+           const elements=new Map();
+           class Element {constructor(){this.className='';this.style={};this.disabled=false;this.value='';this.innerHTML='';this.children=[];this.listeners={};this.classList={add(){},remove(){}};} addEventListener(k,f){this.listeners[k]=f;} setAttribute(k,v){this[k]=v;} append(...v){this.children.push(...v);} appendChild(v){this.children.push(v);} pause(){} removeAttribute(){} load(){}}
+           const get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
+           const staged=[],exports=[],events=[];
+           const ctx=vm.createContext({console:{log(){},error(){}},document:{getElementById:get,createElement:()=>new Element(),createTextNode:s=>s},tailwind:{},lucide:{createIcons(){}},setTimeout,Blob,URL,Date,Float32Array,Int16Array,Uint8Array,confirm:()=>true});
+           ctx.window=ctx;
+           ctx.AudioContext=class {constructor(){this.state='running';}async resume(){}async decodeAudioData(data){if(data.bad)throw new Error('bad input');const sr=44100,signal=new Float32Array(sr*2);for(let i=0;i<signal.length;i++){if(i<sr/2||i>=sr*1.5)signal[i]=i%40<20?0.2:-0.2;}return {sampleRate:sr,getChannelData:()=>signal};}};
+           ctx.SilenceSave={loadSettings:()=>pref.value,rememberSettings:v=>{pref.value=v},clearPending(){staged.length=0;return true;},stage(name,size){const blob=ctx.__spResult;assert(blob instanceof Blob&&blob.size===size&&size>1000);staged.push({name,blob});setTimeout(()=>ctx.__stageDone(true,name),0);},publishAll(){events.push('publish');const result=staged.splice(0);exports.push(...result);setTimeout(()=>ctx.__publishDone(result.length,0,'Saved'),0);}};
+           vm.runInContext(fs.readFileSync('lame.min.js','utf8'),ctx);vm.runInContext(js,ctx);
+           return {get,staged,exports,events};
           }
-          const get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
-          get('threshold').value='-30';get('duration').value='0.10';get('padding').value='0.05';
-          const saved=[], events=[];
-          const ctx=vm.createContext({console:{log(){},error(){}},document:{getElementById:get,createElement:()=>new Element(),createTextNode:s=>s},tailwind:{},lucide:{createIcons(){}},setTimeout,Blob,URL,Date,Float32Array,Int16Array,Uint8Array});
-          ctx.window=ctx;
-          ctx.AudioContext=class { constructor(){this.state='running';} async resume(){} async decodeAudioData(data){if(data.bad)throw new Error('bad input');const sr=44100, signal=new Float32Array(sr*2);for(let i=0;i<signal.length;i++){if(i<sr/2||i>=sr*1.5)signal[i]=i%40<20?0.2:-0.2;}return {sampleRate:sr,getChannelData:()=>signal};}};
-          ctx.SilenceSave={pickBatch(){events.push('folder');setTimeout(()=>ctx.__batchFolderResult(true),0);},beginBatch(name,size){const blob=ctx.__spResult;assert(blob instanceof Blob && blob.size===size && size>1000);saved.push({name,size,blob});setTimeout(()=>ctx.__batchSaved(true,name),0);}};
-          vm.runInContext(fs.readFileSync('lame.min.js','utf8'),ctx);
-          const js=fs.readFileSync('/tmp/site-inline.js','utf8').split('\n').join('\n');
-          vm.runInContext(js,ctx);
           function file(name,bad=false){return {name,type:'video/mp4',size:1000,arrayBuffer:async()=>({bad})};}
           (async()=>{
-            get('audio-input').listeners.change({target:{files:[file('a.mp4'),file('broken.mp4',true),file('a.mov')]}});
-            assert.equal(get('file-name').textContent,'3 arquivos selecionados');
-            await get('process-btn').listeners.click();
-            assert.equal(events.length,1);
-            assert.equal(saved.length,2);
-            assert.equal(saved[0].name,'SilencePro_a.mp3');
-            assert.equal(saved[1].name,'SilencePro_a (2).mp3');
-            assert(get('result-stats').textContent.startsWith('2/3 MP3'));
-            assert.equal(get('process-btn').disabled,false);
-            for (const item of saved){const data=new Uint8Array(await item.blob.arrayBuffer());assert.equal(data[0],255);assert((data[1]&224)===224);}
-            get('audio-input').listeners.change({target:{files:[file('single.mp4')]}});
-            await get('process-btn').listeners.click();
-            assert.equal(get('download-btn').download,'SilencePro_single.mp3');assert.equal(events.length,1);
-            console.log('PASS: three inputs, one corrupt, two distinct MP3 files, one folder prompt; single-file behavior preserved.');
-          })().catch(e=>{console.error(e);process.exit(1);});
+           let a=setup(),g=a.get;
+           assert.equal(Number(g('threshold').value),-35);
+           g('threshold').value=-37;g('threshold').listeners.input();
+           g('duration').value=.22;g('duration').listeners.input();
+           g('padding').value=.07;g('padding').listeners.input();
+           assert.equal(JSON.parse(pref.value).personal.threshold,-37);
+           g('preset-agressivo').listeners.click();assert.equal(Number(g('threshold').value),-30);
+           assert.equal(JSON.parse(pref.value).personal.threshold,-37);
+           a=setup();g=a.get;assert.equal(Number(g('threshold').value),-30);
+           g('preset-personal').listeners.click();assert.equal(Number(g('threshold').value),-37);assert.equal(Number(g('duration').value),.22);assert.equal(Number(g('padding').value),.07);
+           a=setup();g=a.get;assert.equal(Number(g('threshold').value),-37);assert.equal(Number(g('duration').value),.22);
+           g('audio-input').listeners.change({target:{files:[file('a.mp4'),file('bad.mp4',true),file('a.mov')]}});
+           await g('process-btn').listeners.click();
+           assert.equal(a.staged.length,2);assert.equal(a.exports.length,0);assert.equal(a.events.length,0);
+           assert.equal(g('download-label').textContent,'BAIXAR TODOS (2)');
+           await g('download-btn').listeners.click();
+           assert.equal(a.exports.length,2);assert.equal(a.events.length,1);assert.equal(a.exports[0].name,'SilencePro_a.mp3');assert.equal(a.exports[1].name,'SilencePro_a (2).mp3');assert.equal(a.staged.length,0);
+           for(const o of a.exports){const b=new Uint8Array(await o.blob.arrayBuffer());assert.equal(b[0],255);assert((b[1]&224)===224);}
+           await g('download-btn').listeners.click();assert.equal(a.events.length,1);
+           g('audio-input').listeners.change({target:{files:[file('single.mp4')]}});
+           await g('process-btn').listeners.click();assert.equal(g('download-label').textContent,'BAIXAR MP3');assert.equal(a.staged.length,1);
+           await g('download-btn').listeners.click();assert.equal(a.exports.length,3);
+           console.log('PASS: custom settings survive restart and preset changes; three inputs, one error, two MP3 staged; one click publishes separately; single file preserved.');
+          })().catch(e=>{console.error(e);process.exit(1)});
           JS
-          node /tmp/test-batch.js
+          node /tmp/test-final.js
       - name: Empacotar a pagina original como APK Android
         shell: bash
         run: |
           set -euo pipefail
           cd android-build
           cat > AndroidManifest.xml <<'XML'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.leinad.silencepro.antigo.lote" android:versionCode="1" android:versionName="1.0">
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.leinad.silencepro.antigo.original" android:versionCode="2" android:versionName="2.0">
             <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="34" />
-            <application android:label="Silence Pro antigo - Lote" android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:supportsRtl="true">
+            <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+            <application android:label="Silence Pro antigo" android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:supportsRtl="true">
               <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
                 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
               </activity>
@@ -280,60 +271,173 @@ jobs:
           </vector>
           XML
           cat > MainActivity.java <<'JAVA'
-          package com.leinad.silencepro.antigo.lote;
+          package com.leinad.silencepro.antigo.original;
+          import android.Manifest;
           import android.app.Activity;
           import android.os.Bundle;
+          import android.os.Build;
+          import android.os.Environment;
           import android.content.Intent;
+          import android.content.ContentValues;
+          import android.content.pm.PackageManager;
           import android.net.Uri;
           import android.view.WindowManager;
           import android.webkit.*;
           import android.widget.Toast;
           import android.util.Base64;
+          import android.provider.MediaStore;
+          import android.media.MediaScannerConnection;
           import org.json.JSONObject;
           import java.io.*;
-          import java.util.UUID;
+          import java.util.*;
+
           public class MainActivity extends Activity {
             private static final String HOST="silencepro.app.local", HOME="https://"+HOST+"/index.html";
-            private static final int PICK=20,SAVE=21,FOLDER=22;
+            private static final int PICK=20, STORAGE=23;
             private WebView web;
             private ValueCallback<Uri[]> picker;
-            private boolean choosingSave=false;
-            private long total=0, written=0;
+            private final List<Staged> pending=new ArrayList<>();
+            private long total=0,written=0;
             private volatile String token;
+            private volatile boolean publishing=false,destroyed=false;
             private OutputStream output;
-            private Uri batchFolder, newDocument;
-            private boolean batchFile=false;
-            private final String hook="(function(){if(window.__spHook)return;window.__spHook=true;window.__spPrepare=function(url,name){fetch(url).then(function(r){return r.blob()}).then(function(b){window.__spResult=b;SilenceSave.ready(name,b.type,b.size)}).catch(function(){SilenceSave.error('Nao foi possivel acessar o MP3.')})};document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[download]');if(a&&a.href.indexOf('blob:')===0){e.preventDefault();window.__spPrepare(a.href,a.download||'SilencePro.mp3')}},true)})()";
-            @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(0xff030712);getWindow().setNavigationBarColor(0xff030712);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            private Staged current;
+            private File sessionDir;
+            private static class Staged { final String name; final File file; Staged(String n, File f){name=n;file=f;} }
+            @Override public void onCreate(Bundle b){
+              super.onCreate(b);getWindow().setStatusBarColor(0xff030712);getWindow().setNavigationBarColor(0xff030712);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              sessionDir=new File(getCacheDir(),"mp3-stage-"+UUID.randomUUID());
               web=new WebView(this);web.setBackgroundColor(0xff030712);setContentView(web);
               WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setMediaPlaybackRequiresUserGesture(false);s.setAllowFileAccess(false);s.setAllowContentAccess(true);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSupportZoom(false);
               web.addJavascriptInterface(new SaveBridge(),"SilenceSave");
               web.setWebViewClient(new WebViewClient(){
                 @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){Uri u=r.getUrl();return !("https".equals(u.getScheme())&&HOST.equals(u.getHost()));}
-                @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){Uri u=r.getUrl();if(!"https".equals(u.getScheme())||!HOST.equals(u.getHost()))return null;String p=u.getPath();String f="/index.html".equals(p)?"index.html":"/tailwind.js".equals(p)?"tailwind.js":"/lucide.js".equals(p)?"lucide.js":"/lame.min.js".equals(p)?"lame.min.js":null;if(f==null)return null;try{return new WebResourceResponse(f.endsWith(".html")?"text/html":"application/javascript","UTF-8",getAssets().open(f));}catch(IOException e){return null;}}
-                @Override public void onPageFinished(WebView v,String url){if(HOME.equals(url))v.evaluateJavascript(hook,null);}
+                @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
+                  Uri u=r.getUrl();if(!"https".equals(u.getScheme())||!HOST.equals(u.getHost()))return null;
+                  String p=u.getPath();String f="/index.html".equals(p)?"index.html":"/tailwind.js".equals(p)?"tailwind.js":"/lucide.js".equals(p)?"lucide.js":"/lame.min.js".equals(p)?"lame.min.js":null;
+                  if(f==null)return null;try{return new WebResourceResponse(f.endsWith(".html")?"text/html":"application/javascript","UTF-8",getAssets().open(f));}catch(IOException e){return null;}
+                }
               });
-              web.setWebChromeClient(new WebChromeClient(){@Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> cb,FileChooserParams p){if(picker!=null)picker.onReceiveValue(null);picker=cb;Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*","application/ogg","application/octet-stream"});i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,p.getMode()==WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE);i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);try{startActivityForResult(i,PICK);}catch(Exception e){picker.onReceiveValue(null);picker=null;toast("Nao foi possivel abrir os arquivos.");}return true;}});
-              web.setDownloadListener((url,ua,disposition,mime,length)->{if(url!=null&&url.startsWith("blob:https://"+HOST+"/")){web.evaluateJavascript("window.__spPrepare&&window.__spPrepare("+JSONObject.quote(url)+","+JSONObject.quote("SilencePro.mp3")+")",null);}});
+              web.setWebChromeClient(new WebChromeClient(){
+                @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> cb,FileChooserParams p){
+                  if(picker!=null)picker.onReceiveValue(null);picker=cb;
+                  Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");
+                  i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*","application/ogg","application/octet-stream"});
+                  i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,p.getMode()==WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE);i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                  try{startActivityForResult(i,PICK);}catch(Exception e){picker.onReceiveValue(null);picker=null;toast("Não foi possível abrir os arquivos.");}return true;
+                }
+              });
               web.loadUrl(HOME);
             }
             private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
-            private String name(String value){if(value==null||value.trim().isEmpty())return "SilencePro.mp3";String n=value.replace('/','_').replace('\\','_');return n.toLowerCase(java.util.Locale.ROOT).endsWith(".mp3")?n:n+".mp3";}
-            public class SaveBridge {
-              @JavascriptInterface public void pickBatch(){runOnUiThread(()->{if(!HOME.equals(web.getUrl())||choosingSave||token!=null){folderResult(false);return;}batchFolder=null;choosingSave=true;Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);try{startActivityForResult(i,FOLDER);}catch(Exception e){choosingSave=false;folderResult(false);}});}
-              @JavascriptInterface public void beginBatch(String filename,long size){runOnUiThread(()->{if(!HOME.equals(web.getUrl())||batchFolder==null||token!=null||choosingSave||size<=0){batchResult(false,"Pasta invalida ou salvamento ocupado.");return;}batchFile=true;try{newDocument=android.provider.DocumentsContract.createDocument(getContentResolver(),batchFolder,"audio/mpeg",name(filename));if(newDocument==null)throw new IOException("Nao foi possivel criar o arquivo");output=getContentResolver().openOutputStream(newDocument,"w");if(output==null)throw new IOException("Nao foi possivel abrir o arquivo");total=size;written=0;token=UUID.randomUUID().toString();next();}catch(Exception e){fail("Nao foi possivel salvar: "+e.getMessage());}});}
-              @JavascriptInterface public void ready(String filename,String mime,long size){runOnUiThread(()->{if(!HOME.equals(web.getUrl())||choosingSave||token!=null||size<=0)return;total=size;choosingSave=true;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("audio/mpeg");i.putExtra(Intent.EXTRA_TITLE,name(filename));try{startActivityForResult(i,SAVE);}catch(Exception e){choosingSave=false;toast("Nao foi possivel salvar o MP3.");}});}
-              @JavascriptInterface public void chunk(String id,String data){runOnUiThread(()->{if(token==null||!token.equals(id)||output==null)return;try{byte[] bytes=Base64.decode(data,Base64.DEFAULT);if(bytes.length==0||bytes.length>262144||written+bytes.length>total)throw new IOException("Tamanho invalido");output.write(bytes);written+=bytes.length;if(written==total){output.close();output=null;token=null;if(batchFile){String actual=documentName(newDocument);batchFile=false;newDocument=null;batchResult(true,actual);}else toast("MP3 salvo com sucesso!");}else next();}catch(Exception e){fail("Nao foi possivel salvar o MP3.");}});}
-              @JavascriptInterface public void error(String message){runOnUiThread(()->fail(message));}
+            private String filename(String val){
+              String n=val==null?"":val.replace('/','_').replace('\\','_').replaceAll("[\\p{Cntrl}]","_").trim();
+              if(n.isEmpty()||n.equals(".")||n.equals(".."))n="SilencePro";
+              if(n.length()>180)n=n.substring(0,180);
+              return n.toLowerCase(Locale.ROOT).endsWith(".mp3")?n:n+".mp3";
             }
-            private void next(){if(token==null)return;long end=Math.min(total,written+196608);String id=JSONObject.quote(token);String script="(function(){var b=window.__spResult;if(!b){SilenceSave.error('Arquivo indisponivel');return;}var r=new FileReader();r.onload=function(){SilenceSave.chunk("+id+",String(r.result).split(',')[1])};r.onerror=function(){SilenceSave.error('Erro ao ler o MP3')};r.readAsDataURL(b.slice("+written+","+end+"))})()";web.evaluateJavascript(script,null);}
-            private void folderResult(boolean ok){if(web!=null)web.evaluateJavascript("window.__batchFolderResult&&window.__batchFolderResult("+ok+")",null);}
-            private void batchResult(boolean ok,String msg){if(web!=null)web.evaluateJavascript("window.__batchSaved&&window.__batchSaved("+ok+","+JSONObject.quote(msg==null?"":msg)+")",null);}
-            private String documentName(Uri uri){if(uri==null)return "";try(android.database.Cursor c=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())return c.getString(0);}catch(Exception ignored){}return "";}
-            private void fail(String s){try{if(output!=null)output.close();}catch(IOException ignored){}output=null;token=null;choosingSave=false;if(batchFile){batchFile=false;if(newDocument!=null){try{android.provider.DocumentsContract.deleteDocument(getContentResolver(),newDocument);}catch(Exception ignored){}newDocument=null;}batchResult(false,s);}else toast(s);}
-            @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req==PICK){if(picker!=null){Uri[] selection=null;if(result==RESULT_OK&&data!=null){if(data.getClipData()!=null){android.content.ClipData clip=data.getClipData();selection=new Uri[clip.getItemCount()];for(int j=0;j<selection.length;j++)selection[j]=clip.getItemAt(j).getUri();}else if(data.getData()!=null){selection=new Uri[]{data.getData()};}}picker.onReceiveValue(selection);picker=null;}return;}if(req==FOLDER){choosingSave=false;batchFolder=null;if(result==RESULT_OK&&data!=null&&data.getData()!=null){try{Uri u=data.getData();batchFolder=android.provider.DocumentsContract.buildDocumentUriUsingTree(u,android.provider.DocumentsContract.getTreeDocumentId(u));}catch(Exception ignored){batchFolder=null;}}folderResult(batchFolder!=null);return;}if(req==SAVE){choosingSave=false;if(result!=RESULT_OK||data==null||data.getData()==null)return;try{output=getContentResolver().openOutputStream(data.getData(),"w");if(output==null)throw new IOException();written=0;token=UUID.randomUUID().toString();next();}catch(Exception e){fail("Nao foi possivel salvar o MP3.");}}}
-            @Override public void onBackPressed(){if(web.canGoBack())web.goBack();else super.onBackPressed();}
-            @Override protected void onDestroy(){if(picker!=null)picker.onReceiveValue(null);try{if(output!=null)output.close();}catch(IOException ignored){}if(web!=null){web.removeJavascriptInterface("SilenceSave");web.destroy();}super.onDestroy();}
+            private boolean trusted(){return web!=null&&HOME.equals(web.getUrl());}
+            private int count(){synchronized(pending){return pending.size();}}
+            private void clearPendingInternal(){synchronized(pending){for(Staged f:pending)f.file.delete();pending.clear();}}
+            public class SaveBridge {
+              @JavascriptInterface public String loadSettings(){return getSharedPreferences("silence_settings",MODE_PRIVATE).getString("last","");}
+              @JavascriptInterface public void rememberSettings(String value){if(value!=null&&value.length()<2048)getSharedPreferences("silence_settings",MODE_PRIVATE).edit().putString("last",value).apply();}
+              @JavascriptInterface public boolean clearPending(){synchronized(pending){if(publishing||token!=null)return false;clearPendingInternal();return true;}}
+              @JavascriptInterface public void stage(String suggested,long size){runOnUiThread(()->{
+                if(!trusted()||publishing||token!=null||size<=0){stageDone(false,"Processamento ocupado ou arquivo vazio.");return;}
+                try{
+                  if(!sessionDir.exists()&&!sessionDir.mkdirs())throw new IOException("Cache indisponível");
+                  if(sessionDir.getUsableSpace()<size)throw new IOException("Espaço insuficiente");
+                  current=new Staged(filename(suggested),File.createTempFile("mp3-",".tmp",sessionDir));
+                  output=new BufferedOutputStream(new FileOutputStream(current.file));total=size;written=0;token=UUID.randomUUID().toString();next();
+                }catch(Exception e){stageFail("Não foi possível preparar: "+e.getMessage());}
+              });}
+              @JavascriptInterface public void chunk(String id,String data){runOnUiThread(()->{
+                if(token==null||!token.equals(id)||output==null)return;
+                try{
+                  byte[] bytes=Base64.decode(data,Base64.DEFAULT);
+                  if(bytes.length==0||bytes.length>262144||written+bytes.length>total)throw new IOException("Tamanho inválido");
+                  output.write(bytes);written+=bytes.length;
+                  if(written==total){output.close();output=null;token=null;Staged done=current;current=null;synchronized(pending){pending.add(done);}stageDone(true,done.name);}
+                  else next();
+                }catch(Exception e){stageFail("Não foi possível preparar o MP3.");}
+              });}
+              @JavascriptInterface public void error(String msg){runOnUiThread(()->stageFail(msg));}
+              @JavascriptInterface public void publishAll(){runOnUiThread(()->{
+                if(!trusted()||publishing||token!=null){publishDone(0,count(),"Operação indisponível.");return;}
+                if(count()==0){publishDone(0,0,"Não há arquivos pendentes.");return;}
+                if(Build.VERSION.SDK_INT<29&&checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)!=PackageManager.PERMISSION_GRANTED){
+                  requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},STORAGE);return;
+                }
+                publishPending();
+              });}
+            }
+            private void next(){
+              if(token==null||web==null)return;
+              long end=Math.min(total,written+196608);String id=JSONObject.quote(token);
+              String script="(function(){var b=window.__spResult;if(!b){SilenceSave.error('Arquivo indisponível');return;}var r=new FileReader();r.onload=function(){SilenceSave.chunk("+id+",String(r.result).split(',')[1])};r.onerror=function(){SilenceSave.error('Erro ao ler o MP3')};r.readAsDataURL(b.slice("+written+","+end+"))})()";
+              web.evaluateJavascript(script,null);
+            }
+            private void stageDone(boolean ok,String msg){if(!destroyed&&web!=null)web.evaluateJavascript("window.__stageDone&&window.__stageDone("+ok+","+JSONObject.quote(msg==null?"":msg)+")",null);}
+            private void stageFail(String msg){try{if(output!=null)output.close();}catch(IOException ignored){}output=null;token=null;if(current!=null){current.file.delete();current=null;}stageDone(false,msg);}
+            private void publishDone(int saved,int remaining,String msg){if(!destroyed&&web!=null)web.evaluateJavascript("window.__publishDone&&window.__publishDone("+saved+","+remaining+","+JSONObject.quote(msg==null?"":msg)+")",null);}
+            private void copy(File in,OutputStream target)throws IOException{
+              if(target==null)throw new IOException("Não foi possível abrir o destino");
+              try(InputStream src=new BufferedInputStream(new FileInputStream(in));OutputStream dst=new BufferedOutputStream(target)){byte[] buf=new byte[65536];int n;while((n=src.read(buf))!=-1)dst.write(buf,0,n);}
+            }
+            private void saveDownload(Staged mp3)throws IOException{
+              if(Build.VERSION.SDK_INT>=29){
+                ContentValues values=new ContentValues();values.put(MediaStore.MediaColumns.DISPLAY_NAME,mp3.name);
+                values.put(MediaStore.MediaColumns.MIME_TYPE,"audio/mpeg");values.put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/");
+                values.put(MediaStore.MediaColumns.IS_PENDING,1);Uri uri=null;
+                try{
+                  uri=getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);
+                  if(uri==null)throw new IOException("Downloads indisponível");
+                  copy(mp3.file,getContentResolver().openOutputStream(uri,"w"));
+                  ContentValues ready=new ContentValues();ready.put(MediaStore.MediaColumns.IS_PENDING,0);
+                  if(getContentResolver().update(uri,ready,null,null)<=0)throw new IOException("Não foi possível concluir o arquivo");
+                }catch(Exception e){if(uri!=null)try{getContentResolver().delete(uri,null,null);}catch(Exception ignored){}throw new IOException(e.getMessage(),e);}
+              }else{
+                File folder=Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("Downloads indisponível");
+                String stem=mp3.name.substring(0,mp3.name.length()-4);
+                File dest=new File(folder,mp3.name);int k=2;
+                while(!dest.createNewFile())dest=new File(folder,stem+" ("+(k++)+").mp3");
+                try{copy(mp3.file,new FileOutputStream(dest));}catch(Exception e){dest.delete();throw new IOException(e.getMessage(),e);}
+                MediaScannerConnection.scanFile(this,new String[]{dest.getAbsolutePath()},new String[]{"audio/mpeg"},null);
+              }
+            }
+            private void publishPending(){
+              if(publishing||token!=null){publishDone(0,count(),"Operação ocupada.");return;}
+              publishing=true;
+              List<Staged> items;synchronized(pending){items=new ArrayList<>(pending);}
+              new Thread(()->{
+                int saved=0;String failure="";
+                for(Staged f:items){
+                  try{saveDownload(f);synchronized(pending){pending.remove(f);}f.file.delete();saved++;}
+                  catch(Exception e){failure=e.getMessage()==null?"Falha ao salvar":e.getMessage();}
+                }
+                final int done=saved,left=count();
+                final String message=left==0?done+" MP3 salvos separadamente em Downloads.":done+" salvo(s); "+left+" pendente(s). "+failure;
+                runOnUiThread(()->{publishing=false;if(destroyed){clearPendingInternal();sessionDir.delete();return;}publishDone(done,left,message);});
+              },"Silence-Downloads").start();
+            }
+            @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
+              super.onRequestPermissionsResult(request,permissions,grants);
+              if(request==STORAGE){if(grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED)publishPending();else publishDone(0,count(),"Permissão de armazenamento negada.");}
+            }
+            @Override protected void onActivityResult(int req,int result,Intent data){
+              super.onActivityResult(req,result,data);
+              if(req==PICK&&picker!=null){
+                Uri[] selection=null;if(result==RESULT_OK&&data!=null){
+                  if(data.getClipData()!=null){android.content.ClipData clip=data.getClipData();selection=new Uri[clip.getItemCount()];for(int j=0;j<selection.length;j++)selection[j]=clip.getItemAt(j).getUri();}
+                  else if(data.getData()!=null)selection=new Uri[]{data.getData()};
+                }
+                picker.onReceiveValue(selection);picker=null;
+              }
+            }
+            @Override public void onBackPressed(){if(publishing||token!=null){toast("Aguarde a operação terminar.");return;}if(count()>0){new android.app.AlertDialog.Builder(this).setMessage("Há MP3 ainda não salvos. Sair e descartar esses resultados?").setNegativeButton("Continuar",null).setPositiveButton("Sair",(d,w)->finish()).show();return;}super.onBackPressed();}
+            @Override protected void onDestroy(){destroyed=true;if(picker!=null)picker.onReceiveValue(null);try{if(output!=null)output.close();}catch(IOException ignored){}if(current!=null)current.file.delete();if(!publishing){clearPendingInternal();if(sessionDir!=null)sessionDir.delete();}if(web!=null){web.removeJavascriptInterface("SilenceSave");web.destroy();web=null;}super.onDestroy();}
           }
           JAVA
           BT="$ANDROID_HOME/build-tools/35.0.0"
@@ -345,14 +449,32 @@ jobs:
           "$BT/d8" --lib "$JAR" --min-api 23 --output . classes.jar
           zip -0 base.apk classes.dex
           "$BT/zipalign" -f 4 base.apk aligned.apk
-          keytool -genkeypair -keystore temporary-signing.jks -storepass android -keypass android -alias silencepro -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Silence Pro antigo Lote'
-          "$BT/apksigner" sign --ks temporary-signing.jks --ks-pass pass:android --key-pass pass:android --out SilencePro-antigo-lote.apk aligned.apk
-          "$BT/apksigner" verify --verbose SilencePro-antigo-lote.apk
-          "$BT/aapt" dump badging SilencePro-antigo-lote.apk
-          unzip -t SilencePro-antigo-lote.apk
+          mv aligned.apk SilencePro-antigo-v2-unsigned.apk
+          "$BT/aapt" dump badging SilencePro-antigo-v2-unsigned.apk
+          unzip -t SilencePro-antigo-v2-unsigned.apk
+          cp "$BT/lib/apksigner.jar" apksigner.jar
+      - name: Assinar com chave permanente quando configurada
+        env:
+          SILENCE_KEYSTORE: ${{ secrets.SILENCE_PRO_KEYSTORE }}
+          SILENCE_PASSWORD: ${{ secrets.SILENCE_PRO_SIGNING_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd android-build
+          if [ -n "$SILENCE_KEYSTORE" ] && [ -n "$SILENCE_PASSWORD" ]; then
+            umask 077
+            trap 'rm -f signing.p12' EXIT
+            printf '%s' "$SILENCE_KEYSTORE" | base64 -d > signing.p12
+            java -jar apksigner.jar sign --ks signing.p12 --ks-type PKCS12 --ks-key-alias silencepro --ks-pass env:SILENCE_PASSWORD --key-pass env:SILENCE_PASSWORD --out SilencePro-antigo-v2.apk SilencePro-antigo-v2-unsigned.apk
+            java -jar apksigner.jar verify --verbose SilencePro-antigo-v2.apk
+          else
+            echo 'A assinatura sera aplicada localmente com a chave permanente.'
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: SilencePro-antigo-lote-Android
-          path: android-build/SilencePro-antigo-lote.apk
+          name: SilencePro-antigo-v2-Android
+          path: |
+            android-build/SilencePro-antigo-v2-unsigned.apk
+            android-build/apksigner.jar
+            android-build/SilencePro-antigo-v2.apk
           if-no-files-found: error
-
